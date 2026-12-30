@@ -1,0 +1,39 @@
+HIRESWIPE EXPANDED SAMPLE DATA
+All data is fictional; only for classroom/local use.
+All passwords: Password@123
+
+EMPLOYER LOGINS
+pooja@acme.com - Acme Technologies (original demo)
+anjali@novacrest.example - NovaCrest Digital
+vikram@bluepeak.example - BluePeak Analytics
+meera@pixelgrove.example - PixelGrove Creative
+
+JOB SEEKER LOGINS
+pooja@example.com
+priya@example.com
+rohan@example.com
+neha@example.com
+kabir@example.com
+aarav@example.com - Aarav Mehta
+ishita@example.com - Ishita Sharma
+dhruv@example.com - Dhruv Patel
+sneha@example.com - Sneha Kulkarni
+arjun@example.com - Arjun Verma
+riya@example.com - Riya Joshi
+yash@example.com - Yash Shah
+ananya@example.com - Ananya Singh
+kunal@example.com - Kunal Nair
+tara@example.com - Tara Menon
+
+ADMIN LOGIN
+admin@hireswipe.local
+
+Demo OTP: 123456 (original sample accounts only).
+
+Try the flow: Pooja employer > Jobs > PHP Developer > View applicants;
+Aarav Mehta has applied and has a sample resume. Pooja seeker has
+applications, saved jobs, invitations and interviews. Log in as any new
+employer to see their own job postings and applicants.
+
+The five sample PDF resumes belong to Pooja, Aarav, Ishita, Sneha and Riya.
+All meeting records are simulations; no actual meeting URL was fabricated.

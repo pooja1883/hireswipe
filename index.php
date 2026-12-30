@@ -20,21 +20,10 @@ $otp_state = $_SESSION['hs_otp_login'] ?? null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $act = $_POST['auth_action'] ?? 'email_login';
     $pdo = hs_db();
+    hs_rate_limit('login', 25, 300);
 
-    if ($act === 'social_login') {
-        $stmt = $pdo->prepare('SELECT id, full_name, role, onboarding_completed FROM users WHERE email = :em LIMIT 1');
-        $stmt->execute([':em' => 'pooja@example.com']);
-        $u = $stmt->fetch();
-        if (!$u) {
-            $err = 'Demo account not found in database. Import database/hireswipe.sql first.';
-        } else {
-            session_regenerate_id(true);
-            $_SESSION['hs_user_id'] = (int)$u['id'];
-            $_SESSION['hs_name'] = (string)$u['full_name'];
-            $_SESSION['hs_role'] = (string)($u['role'] ?? '');
-            $_SESSION['hs_onboarding_completed'] = (int)($u['onboarding_completed'] ?? 0);
-            hs_redirect_for_user($u);
-        }
+    if (in_array($act, ['send_otp','resend_otp','verify_otp'], true) && !HS_DEMO_MODE) {
+        $err = 'Mobile OTP is available only in local demo mode.';
     } elseif ($act === 'send_otp' || $act === 'resend_otp') {
         $active_tab = 'otp';
         $cc = trim((string)($_POST['country_code'] ?? ($otp_state['cc'] ?? '+91')));
@@ -51,8 +40,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($phoneErr !== '') {
             $err = $phoneErr;
         } else {
-            $stmt = $pdo->prepare('SELECT id, full_name, role, onboarding_completed, is_active FROM users WHERE mobile = :mob LIMIT 1');
-            $stmt->execute([':mob' => $ph]);
+            $stmt = $pdo->prepare('SELECT id, full_name, role, onboarding_completed, is_active FROM users WHERE mobile = :mob AND country_code = :cc LIMIT 1');
+            $stmt->execute([':mob' => $ph, ':cc' => $cc]);
             $u = $stmt->fetch();
             if (!$u || (int)$u['is_active'] !== 1) {
                 $err = 'No active account is registered with this mobile number.';
@@ -67,7 +56,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $prevOtp = $stLast->fetch();
 
                 $resendCount = $prevOtp ? ((int)$prevOtp['resend_count'] + 1) : 0;
-                if ($prevOtp && $act === 'resend_otp') {
+                if ($prevOtp) {
                     $elapsed = time() - (int)($prevOtp['sent_ts'] ?? 0);
                     if ($elapsed < 30) {
                         $err = 'Please wait ' . (30 - $elapsed) . ' seconds before requesting another OTP.';
@@ -115,17 +104,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ph = preg_replace('/\D+/', '', trim((string)($_POST['phone'] ?? ($otp_state['mobile'] ?? ''))));
         $enteredOtp = preg_replace('/\D+/', '', trim((string)($_POST['otp_code'] ?? '')));
 
-        if ($ph === '' || strlen($enteredOtp) !== 6) {
+        if (!$otp_state || $ph !== $otp_state['mobile'] || $cc !== $otp_state['cc'] || strlen($enteredOtp) !== 6) {
             $err = 'Please enter the 6-digit OTP sent to your mobile number.';
         } else {
             $stOtp = $pdo->prepare(
-                "SELECT ov.*, u.id AS uid, u.full_name, u.role, u.onboarding_completed, u.is_active
+                "SELECT ov.*, u.id AS uid, u.full_name, u.role, u.onboarding_completed, u.is_active, u.password_hash
                  FROM otp_verifications ov
                  JOIN users u ON u.id = ov.user_id
-                 WHERE ov.mobile = :mob AND ov.purpose = 'login' AND ov.used_at IS NULL
+                 WHERE ov.mobile = :mob AND ov.user_id = :uid AND ov.country_code = :cc AND ov.purpose = 'login' AND ov.used_at IS NULL
                  ORDER BY ov.id DESC LIMIT 1"
             );
-            $stOtp->execute([':mob' => $ph]);
+            $stOtp->execute([':mob' => $ph, ':uid' => (int)$otp_state['user_id'], ':cc' => $cc]);
             $row = $stOtp->fetch();
 
             if (!$row) {
@@ -151,10 +140,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 unset($_SESSION['hs_otp_login']);
 
                 session_regenerate_id(true);
+                unset($_SESSION['hs_csrf']);
                 $_SESSION['hs_user_id'] = (int)$row['uid'];
+                $_SESSION['hs_auth_hash']=hash('sha256',$row['password_hash']);
                 $_SESSION['hs_name'] = (string)$row['full_name'];
                 $_SESSION['hs_role'] = (string)($row['role'] ?? '');
                 $_SESSION['hs_onboarding_completed'] = (int)($row['onboarding_completed'] ?? 0);
+                $row['id'] = (int)$row['uid'];
                 hs_redirect_for_user($row);
             }
         }
@@ -175,7 +167,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $err = 'Account is inactive.';
             } else {
                 session_regenerate_id(true);
+                unset($_SESSION['hs_csrf']);
                 $_SESSION['hs_user_id'] = (int)$u['id'];
+                $_SESSION['hs_auth_hash']=hash('sha256',$u['password_hash']);
                 $_SESSION['hs_name'] = (string)$u['full_name'];
                 $_SESSION['hs_role'] = (string)($u['role'] ?? '');
                 $_SESSION['hs_onboarding_completed'] = (int)($u['onboarding_completed'] ?? 0);
@@ -199,35 +193,30 @@ require __DIR__ . '/includes/head.php';
 <p class="lead">Discover roles that fit, connect with verified employers and manage interviews, all in one place.</p>
 <ul class="perks">
 <li><span class="tk"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>Smart, swipe-based matching for employers and job seekers</li>
-<li><span class="tk"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>Verified profiles with secure OTP and social sign-in</li>
+<li><span class="tk"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>Role-based profiles and secure email sign-in</li>
 <li><span class="tk"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>Applications, interviews and updates in one dashboard</li>
 </ul>
 </aside>
 <main class="auth-main"><div class="card">
-<div class="auth-logo"><a class="brand" href="index.php"><span class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg></span><span>Hire<b>Swipe</b></span></a></div>
+<div class="auth-logo"><a class="brand" href="<?= HS_REL ?>index.php"><span class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg></span><span>Hire<b>Swipe</b></span></a></div>
 <div class="head"><h1>Welcome back</h1><p>Sign in to continue to HireSwipe</p></div>
 
 <?php if ($flash): ?><div class="alert <?= e($flash['type']) ?> flash-banner"><span><?= e($flash['msg']) ?></span></div><?php endif; ?>
 <?php if ($ok_msg !== ''): ?><div class="alert ok"><span><?= e($ok_msg) ?></span></div><?php endif; ?>
 <?php if ($err !== ''): ?><div class="alert err"><span><?= e($err) ?></span></div><?php endif; ?>
 
-<form method="post" action="index.php" class="social" role="group" aria-label="Sign in with">
-  <input type="hidden" name="auth_action" value="social_login">
-  <button type="submit" class="sbtn" aria-label="Sign in with Google"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>Google</span></button>
-  <button type="submit" class="sbtn" aria-label="Sign in with Facebook"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#1877F2" d="M24 12.073C24 5.405 18.627 0 12 0S0 5.405 0 12.073C0 18.1 4.388 23.094 10.125 24v-8.437H7.078v-3.49h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.49h-2.796V24C19.612 23.094 24 18.1 24 12.073z"/></svg><span>Facebook</span></button>
-</form>
-<div class="divider"><span>or continue with</span></div>
-<div class="tabs"><button type="button" class="tab <?= $active_tab === 'email' ? 'on' : '' ?>" data-target="p-email">Email</button><button type="button" class="tab <?= $active_tab === 'otp' ? 'on' : '' ?>" data-target="p-otp">Mobile OTP</button></div>
+
+<div class="tabs"><button type="button" class="tab <?= $active_tab === 'email' ? 'on' : '' ?>" data-target="p-email">Email</button><button type="button" class="tab <?= $active_tab === 'otp' ? 'on' : '' ?>" data-target="p-otp">Mobile OTP (demo)</button></div>
 
 <div class="panel <?= $active_tab === 'email' ? 'on' : '' ?>" id="p-email">
-<form method="post" action="index.php" class="form">
+<form method="post" action="<?= HS_REL ?>index.php" class="form"><?= hs_csrf_field() ?>
 <input type="hidden" name="auth_action" value="email_login">
 <div class="field"><label for="e">Email address</label><input type="email" id="e" name="email" value="" placeholder="you@example.com" autocomplete="off" required></div>
-<div class="field"><div class="label-row"><label for="p">Password</label><a href="forgot-password.php">Forgot?</a></div><div class="pw"><input type="password" id="p" name="password" value="" placeholder="••••••••" autocomplete="new-password" required><button type="button" aria-label="Show or hide password"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
+<div class="field"><div class="label-row"><label for="p">Password</label><a href="<?= HS_REL ?>auth/forgot-password.php">Forgot?</a></div><div class="pw"><input type="password" id="p" name="password" value="" placeholder="••••••••" autocomplete="new-password" required><button type="button" aria-label="Show or hide password"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
 <button class="btn btn-primary btn-block">Sign In</button></form></div>
 
 <div class="panel <?= $active_tab === 'otp' ? 'on' : '' ?>" id="p-otp">
-<form method="post" action="index.php" class="form" id="otp-form">
+<form method="post" action="<?= HS_REL ?>index.php" class="form" id="otp-form"><?= hs_csrf_field() ?>
 <input type="hidden" name="auth_action" id="otp-auth-action" value="<?= $otp_sent ? 'verify_otp' : 'send_otp' ?>">
 <div class="field">
   <label for="otp-phone">Mobile number</label>
@@ -261,10 +250,10 @@ require __DIR__ . '/includes/head.php';
 <?php endif; ?>
 </form></div>
 
-<p class="foot">New to HireSwipe? <a href="signup.php">Create an account</a></p>
+<p class="foot">New to HireSwipe? <a href="<?= HS_REL ?>auth/signup.php">Create an account</a></p>
 </div></main>
 </div>
-<script src="assets/app.js"></script>
+<script src="<?= HS_REL ?>assets/js/app.js"></script>
 <script>
 (() => {
   const clearLoginFields = () => {

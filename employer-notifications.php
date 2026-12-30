@@ -41,7 +41,7 @@ require __DIR__ . '/includes/head.php';
     <a href="employer-notifications.php?tab=all" class="itab<?= $tab === 'all' ? ' on' : '' ?>" style="text-decoration:none">All<em><?= count($all) ?></em></a>
     <a href="employer-notifications.php?tab=unread" class="itab<?= $tab === 'unread' ? ' on' : '' ?>" style="text-decoration:none">Unread<em><?= count($unread_list) ?></em></a>
   </div>
-  <form method="post" action="employer-notifications.php">
+  <form method="post" action="employer-notifications.php"><?= hs_csrf_field() ?>
     <button type="submit" name="mark_all" value="1" class="small-btn" id="readall">Mark all read</button>
   </form>
 </div>

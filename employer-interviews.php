@@ -13,47 +13,31 @@ $emp_jobs = hs_db_employer_jobs($uid);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $iv_act = $_POST['iv_action'] ?? '';
-    if ($iv_act === 'schedule') {
-        $seeker_id   = (int)($_POST['seeker_id'] ?? 0);
-        $job_id      = (int)($_POST['job_id'] ?? 0);
-        $round_title = trim((string)($_POST['round_title'] ?? 'Technical Round'));
-        $mode        = trim((string)($_POST['mode'] ?? 'Video call'));
-        $status      = trim((string)($_POST['status'] ?? 'Scheduled'));
-        $when_mins   = (int)($_POST['offset_mins'] ?? 120);
-
-        if ($seeker_id <= 0 || !isset($cands[$seeker_id])) {
-            hs_flash_set('Please select a valid candidate.', 'err');
-        } elseif (!in_array($mode, hs_interview_type_options(), true)) {
-            hs_flash_set('Please select a valid interview type.', 'err');
-        } elseif (!in_array($status, hs_interview_status_options(), true)) {
-            hs_flash_set('Please select a valid interview status.', 'err');
-        } else {
-            $pdo->prepare(
-                'INSERT INTO interviews (employer_id, seeker_id, job_id, round_title, mode, interviewer_name, offset_mins, duration_mins, status)
-                 VALUES (:eid, :sid, :jid, :rt, :mode, :iname, :off, 45, :st)'
-            )->execute([
-                ':eid'   => $uid,
-                ':sid'   => $seeker_id,
-                ':jid'   => $job_id > 0 ? $job_id : null,
-                ':rt'    => $round_title ?: 'Technical Round',
-                ':mode'  => $mode,
-                ':iname' => (string)$user['full_name'],
-                ':off'   => $when_mins,
-                ':st'    => $status,
-            ]);
-            hs_flash_set('Interview scheduled successfully.', 'ok');
+    if(in_array($iv_act,['schedule','reschedule'],true)){
+        $sid=(int)($_POST['seeker_id']??0);$jid=(int)($_POST['job_id']??0);$id=(int)($_POST['iv_id']??0);
+        $dt=DateTime::createFromFormat('!Y-m-d\TH:i',(string)($_POST['scheduled_at']??''));
+        $mode=(string)($_POST['mode']??'Video call');$round=trim((string)($_POST['round_title']??'Technical Round'));
+        $link=trim((string)($_POST['meeting_link']??''));$venue=trim((string)($_POST['venue']??''));
+        if(!$dt || $dt->format('Y-m-d\TH:i')!==($_POST['scheduled_at']??'') || $dt->getTimestamp()<time()-60){hs_flash_set('Choose a valid future interview date and time.','err');}
+        elseif($iv_act==='reschedule'){
+            $q=$pdo->prepare('SELECT seeker_id FROM interviews WHERE id=? AND employer_id=? AND status NOT IN ("Completed","Cancelled")');$q->execute([$id,$uid]);$target=$q->fetchColumn();
+            if($target){$pdo->prepare("UPDATE interviews SET scheduled_at=?,status='Rescheduled' WHERE id=? AND employer_id=?")->execute([$dt->format('Y-m-d H:i:s'),$id,$uid]);hs_notify((int)$target,'seeker','interview','Interview rescheduled','New time: '.$dt->format('d M Y H:i').' IST');hs_flash_set('Interview rescheduled.');}
+            else hs_flash_set('Interview unavailable.','err');
+        }elseif(!isset($cands[$sid])||($jid&&!in_array($jid,array_column($emp_jobs,'id'),true))||!in_array($mode,hs_interview_type_options(),true)||strlen($round)>120||strlen($link)>500||strlen($venue)>255||($link!==''&&!hs_valid_web($link))||($mode==='Video call'&&$link==='')||($mode==='In-person'&&$venue==='')){
+            hs_flash_set('Select valid candidate, own job, interview mode and meeting link or venue.','err');
+        }else{
+            $pdo->prepare("INSERT INTO interviews (employer_id,seeker_id,job_id,round_title,mode,interviewer_name,scheduled_at,meeting_link,venue,duration_mins,status) VALUES (?,?,?,?,?,?,?,?,?,45,'Scheduled')")
+                ->execute([$uid,$sid,$jid?:null,$round?:'Technical Round',$mode,$user['full_name'],$dt->format('Y-m-d H:i:s'),$link?:null,$venue?:null]);
+            hs_notify($sid,'seeker','interview','Interview scheduled',$round.' on '.$dt->format('d M Y H:i').' IST');hs_flash_set('Interview scheduled.');
         }
-        hs_redirect('employer-interviews.php');
-    } elseif ($iv_act === 'update_status') {
-        $iv_id  = (int)($_POST['iv_id'] ?? 0);
-        $status = trim((string)($_POST['status'] ?? ''));
-        if ($iv_id > 0 && in_array($status, hs_interview_status_options(), true)) {
-            $pdo->prepare('UPDATE interviews SET status = :st, updated_at = NOW() WHERE id = :id AND employer_id = :eid')
-                ->execute([':st' => $status, ':id' => $iv_id, ':eid' => $uid]);
-            hs_flash_set('Interview status updated to ' . $status . '.', 'ok');
+    }elseif($iv_act==='update_status'){
+        $id=(int)($_POST['iv_id']??0);$status=(string)($_POST['status']??'');
+        $q=$pdo->prepare('SELECT seeker_id FROM interviews WHERE id=? AND employer_id=?');$q->execute([$id,$uid]);$sid=$q->fetchColumn();
+        if($sid&&in_array($status,hs_interview_status_options(),true)){
+          $pdo->prepare('UPDATE interviews SET status=? WHERE id=? AND employer_id=?')->execute([$status,$id,$uid]);hs_notify((int)$sid,'seeker','interview','Interview updated','Status: '.$status);hs_flash_set('Interview status updated.');
         }
-        hs_redirect('employer-interviews.php?tab=' . urlencode((string)($_GET['tab'] ?? 'future')));
     }
+    hs_redirect('employer-interviews.php');
 }
 
 $stmt = $pdo->prepare('SELECT * FROM interviews WHERE employer_id = :eid ORDER BY id DESC');
@@ -63,7 +47,7 @@ $rows = $stmt->fetchAll();
 $now = time();
 $items = [];
 foreach ($rows as $iv) {
-    $start = $now + ((int)$iv['offset_mins'] * 60);
+    $start = strtotime($iv['scheduled_at']);
     $end   = $start + ((int)$iv['duration_mins'] * 60);
     $items[] = [
         'id'     => (int)$iv['id'],
@@ -71,7 +55,7 @@ foreach ($rows as $iv) {
         'end'    => $end,
         'round'  => (string)$iv['round_title'],
         'mode'   => (string)$iv['mode'],
-        'status' => (string)$iv['status'],
+        'status' => (string)$iv['status'], 'link'=>$iv['meeting_link'], 'venue'=>$iv['venue'],
         'c'      => $cands[(int)$iv['seeker_id']] ?? ['name' => 'Candidate', 'role' => 'Applicant', 'img' => 'assets/img/user.svg'],
     ];
 }
@@ -103,7 +87,7 @@ require __DIR__ . '/includes/head.php';
 
 <div class="post-form-card hidden" id="schedule-box">
   <div class="post-form-head"><h2>Schedule Interview</h2><span>Select details</span></div>
-  <form method="post" action="employer-interviews.php" class="form">
+  <form method="post" action="employer-interviews.php" class="form"><?= hs_csrf_field() ?>
     <input type="hidden" name="iv_action" value="schedule">
     <div class="row">
       <div class="field">
@@ -134,14 +118,7 @@ require __DIR__ . '/includes/head.php';
           <?php endforeach; ?>
         </select>
       </div>
-      <div class="field">
-        <label>Interview Status <span class="req">*</span></label>
-        <select name="status" required>
-          <?php foreach (hs_interview_status_options() as $isOpt): ?>
-            <option value="<?= e($isOpt) ?>"><?= e($isOpt) ?></option>
-          <?php endforeach; ?>
-        </select>
-      </div>
+      
     </div>
     <div class="row">
       <div class="field">
@@ -149,16 +126,10 @@ require __DIR__ . '/includes/head.php';
         <input type="text" name="round_title" value="Technical Round" placeholder="e.g. Technical Round">
       </div>
       <div class="field">
-        <label>Schedule Slot</label>
-        <select name="offset_mins">
-          <option value="-10">Live Now</option>
-          <option value="120" selected>In 2 Hours</option>
-          <option value="1440">Tomorrow</option>
-          <option value="2880">In 2 Days</option>
-        </select>
+        <label>Interview date &amp; time (IST)</label><input type="datetime-local" name="scheduled_at" required>
       </div>
     </div>
-    <button type="submit" class="btn btn-primary btn-block">Save Interview</button>
+    <div class="field"><label>Meeting URL (video call)</label><input type="url" name="meeting_link" placeholder="https://..."></div><div class="field"><label>Venue / phone details</label><input name="venue" maxlength="255"></div><button type="submit" class="btn btn-primary btn-block">Save Interview</button>
   </form>
 </div>
 
@@ -180,17 +151,17 @@ require __DIR__ . '/includes/head.php';
           <div class="ibody">
             <h3><?= e($i['c']['name']) ?></h3>
             <p><?= e($i['c']['role']) ?> · <?= e($i['round']) ?></p>
-            <div class="itime"><?= hs_ic('clock') ?><?= date('g:i A', $i['start']) ?> – <?= date('g:i A', $i['end']) ?> · <?= e($i['mode']) ?></div>
+            <div class="itime"><?= hs_ic('clock') ?><?= date('d M Y, g:i A', $i['start']) ?> – <?= date('g:i A', $i['end']) ?> · <?= e($i['mode']) ?></div>
             <?php if ($tab === 'live'): ?>
               <div class="bar"><i style="width:45%"></i></div>
             <?php endif; ?>
           </div>
-          <div class="cta">
+          <div class="cta"><?php if($i['venue']):?><p><?= e($i['venue']) ?></p><?php endif;?><?php if($tab==='future'):?><form method="post"><?= hs_csrf_field() ?><input type="hidden" name="iv_action" value="reschedule"><input type="hidden" name="iv_id" value="<?= $i['id'] ?>"><input type="datetime-local" name="scheduled_at" required><button class="small-btn">Reschedule</button></form><?php endif;?>
             <?php if ($tab === 'live'): ?>
               <span class="livechip">LIVE</span>
-              <button type="button" class="btn btn-ok sm" data-join="<?= e($i['c']['name']) ?>">Join</button>
+              <?php if(hs_valid_web((string)$i['link'])): ?><a class="btn btn-ok sm" href="<?= e($i['link']) ?>" target="_blank" rel="noopener noreferrer">Join</a><?php else:?><span class="status">No meeting link</span><?php endif;?>
             <?php endif; ?>
-            <form method="post" action="employer-interviews.php?tab=<?= e($tab) ?>">
+            <form method="post" action="employer-interviews.php?tab=<?= e($tab) ?>"><?= hs_csrf_field() ?>
               <input type="hidden" name="iv_action" value="update_status">
               <input type="hidden" name="iv_id" value="<?= (int)$i['id'] ?>">
               <select name="status" aria-label="Interview status" onchange="this.form.submit()" style="padding:.3rem 1.85rem .3rem .65rem;font-size:.76rem">

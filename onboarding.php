@@ -2,6 +2,7 @@
 require_once __DIR__ . '/includes/bootstrap.php';
 
 $user = hs_require_auth();
+if ($user['role'] === 'admin') hs_redirect('admin-dashboard.php');
 if ((int)$user['onboarding_completed'] === 1 && in_array((string)$user['role'], ['employer', 'job_seeker'], true)) {
     hs_redirect($user['role'] === 'employer' ? 'employer-home.php' : 'seeker-home.php');
 }
@@ -28,14 +29,14 @@ require __DIR__ . '/includes/head.php';
 <body>
 <header class="nav"><div class="nav-in">
 <a class="brand" href="index.php"><span class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg></span>Hire<b>Swipe</b></a>
-<div class="nav-actions"><span class="avatar"><?= e($initials) ?></span><a class="btn btn-ghost" href="logout.php">Sign Out</a></div></div></header>
+<div class="nav-actions"><span class="avatar"><?= e($initials) ?></span><form method="post" action="logout.php" style="display:inline"><?= hs_csrf_field() ?><button type="submit" class="btn btn-ghost" >Sign Out</button></form></div></div></header>
 <main>
 <div class="wrap">
 <?php if ($flash): ?><div class="alert <?= e($flash['type']) ?> flash-banner"><span><?= e($flash['msg']) ?></span></div><?php endif; ?>
 <?php if ($err !== ''): ?><div class="alert err flash-banner"><span><?= e($err) ?></span></div><?php endif; ?>
 <div class="head"><span class="eyebrow">Step 1 of 2</span><h1>How will you use HireSwipe?</h1><p>Pick one to tailor your setup. You can't mix roles on one account.</p></div>
 
-<form method="post" action="onboarding.php">
+<form method="post" action="onboarding.php"><?= hs_csrf_field() ?>
 <div class="roles">
   <label class="role <?= $current_role === 'employer' ? 'on' : '' ?>" data-role="employer" style="cursor:pointer;display:block">
     <input type="radio" name="role" value="employer" <?= $current_role === 'employer' ? 'checked' : '' ?> style="position:absolute;opacity:0;pointer-events:none">

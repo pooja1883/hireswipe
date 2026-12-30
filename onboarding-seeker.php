@@ -2,6 +2,7 @@
 require_once __DIR__ . '/includes/bootstrap.php';
 
 $user = hs_require_auth();
+if ($user['role'] === 'admin') hs_redirect('admin-dashboard.php');
 if ((string)$user['role'] === 'employer') {
     hs_flash_set('Access restricted: Employers cannot access Job Seeker onboarding.', 'err');
     hs_redirect('employer-home.php');
@@ -25,32 +26,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $skills          = trim((string)($_POST['skills'] ?? ''));
     $bio             = trim((string)($_POST['bio'] ?? ''));
 
-    $photo_path = $sp['photo'] ?: 'assets/img/user.svg';
-    if (!empty($_FILES['profile_photo']['name']) && is_uploaded_file((string)$_FILES['profile_photo']['tmp_name'])) {
-        $ext = strtolower(pathinfo((string)$_FILES['profile_photo']['name'], PATHINFO_EXTENSION));
-        if (in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true) && (int)$_FILES['profile_photo']['size'] <= 2 * 1024 * 1024) {
-            $fname = 'avatar_' . $uid . '_' . time() . '.' . $ext;
-            if (move_uploaded_file((string)$_FILES['profile_photo']['tmp_name'], __DIR__ . '/uploads/profiles/' . $fname)) {
-                $photo_path = 'uploads/profiles/' . $fname;
-            }
-        }
-    }
-
-    $resume_path = $sp['resume'];
-    $resume_size = $sp['resume_size'];
-    $resume_date = $sp['resume_date'];
-    if (!empty($_FILES['resume']['name']) && is_uploaded_file((string)$_FILES['resume']['tmp_name'])) {
-        $ext = strtolower(pathinfo((string)$_FILES['resume']['name'], PATHINFO_EXTENSION));
-        if (in_array($ext, ['pdf', 'doc', 'docx'], true) && (int)$_FILES['resume']['size'] <= 5 * 1024 * 1024) {
-            $fname = 'resume_' . $uid . '_' . time() . '.' . $ext;
-            if (move_uploaded_file((string)$_FILES['resume']['tmp_name'], __DIR__ . '/uploads/resumes/' . $fname)) {
-                $resume_path = 'uploads/resumes/' . $fname;
-                $resume_size = round(((int)$_FILES['resume']['size']) / 1024) . ' KB';
-                $resume_date = date('d M Y');
-            }
-        }
-    }
-
+    $photo_path=$sp['photo'];$resume_path=$sp['resume'];$resume_size=$sp['resume_size'];$resume_date=$sp['resume_date'];
+    if ($city==='' || $qualification==='' || ($dob!=='' && (!hs_valid_date($dob) || $dob>date('Y-m-d')))) { hs_flash_set('Enter valid city, qualification and date of birth.','err'); hs_redirect('onboarding-seeker.php'); }
+    try {
+       $photo=hs_upload('profile_photo','profiles',$uid); if($photo)$photo_path=$photo['path'];
+       $cv=hs_upload('resume','resumes',$uid); if($cv){$resume_path=$cv['path'];$resume_size=$cv['size'];$resume_date=$cv['date'];}
+    } catch(RuntimeException $ex){hs_flash_set($ex->getMessage(),'err');hs_redirect('onboarding-seeker.php');}
     $ctc_db = ($expected_ctc !== '' && is_numeric($expected_ctc) && (float)$expected_ctc >= 0) ? (float)$expected_ctc : null;
     $dob_db = ($dob !== '') ? $dob : null;
 
@@ -83,6 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+$flash = hs_flash_get();
 $initials = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', (string)$user['full_name']) ?: 'PY', 0, 2));
 $page_title = 'Candidate Setup | HireSwipe';
 require __DIR__ . '/includes/head.php';
@@ -90,10 +72,12 @@ require __DIR__ . '/includes/head.php';
 <body class="onboarding-page">
 <header class="nav"><div class="nav-in">
 <a class="brand" href="index.php"><span class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg></span>Hire<b>Swipe</b></a>
-<div class="nav-actions"><span class="avatar"><?= e($initials) ?></span><a class="btn btn-ghost" href="logout.php">Sign Out</a></div></div></header>
+<div class="nav-actions"><span class="avatar"><?= e($initials) ?></span><?php if($flash):?><div class="alert <?= e($flash['type']) ?>"><?= e($flash['msg']) ?></div><?php endif;?>
+<form method="post" action="logout.php" style="display:inline"><?= hs_csrf_field() ?><button type="submit" class="btn btn-ghost" >Sign Out</button></form></div></div></header>
 <main>
 <div class="wrap"><div class="head"><span class="eyebrow">Step 2 of 2</span><h1>Showcase your background</h1><p>Build a profile employers will want to open.</p></div>
-<div class="card xl" style="max-width:none"><form method="post" action="onboarding-seeker.php" enctype="multipart/form-data" class="form">
+<div class="card xl" style="max-width:none"><?php if($flash):?><div class="alert <?= e($flash['type']) ?>"><?= e($flash['msg']) ?></div><?php endif;?>
+<form method="post" action="onboarding-seeker.php" enctype="multipart/form-data" class="form"><?= hs_csrf_field() ?>
 <div class="section">About you</div>
 <div class="row"><div class="field"><label>Current city <span class="req">*</span></label><select name="city" required><option value="">Select City / Location</option><?php foreach (hs_select_options_with_saved(hs_location_options(), $sp['city']) as $locOpt): ?><option value="<?= e($locOpt) ?>" <?= ($sp['city'] ?? '') === $locOpt ? 'selected' : '' ?>><?= e($locOpt) ?></option><?php endforeach; ?></select></div><div class="field"><label>Highest qualification <span class="req">*</span></label><select name="qualification" required><option value="">Select Qualification</option><?php foreach (hs_select_options_with_saved(hs_qualification_options(), $sp['qualification']) as $qOpt): ?><option value="<?= e($qOpt) ?>" <?= ($sp['qualification'] ?? '') === $qOpt ? 'selected' : '' ?>><?= e($qOpt) ?></option><?php endforeach; ?></select></div></div>
 <div class="row"><div class="field"><label>Date of birth</label><input type="date" name="dob" value="<?= e($sp['dob']) ?>"></div><div class="field"><label>Nationality</label><input name="nationality" value="<?= e($sp['nationality']) ?>"></div></div>

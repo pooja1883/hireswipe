@@ -5,13 +5,24 @@
 if (session_status() === PHP_SESSION_NONE) {
     ini_set('session.use_strict_mode', '1');
     ini_set('session.cookie_httponly', '1');
+    ini_set('session.cookie_samesite', 'Lax');
+    ini_set('session.cookie_secure', (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? '1' : '0');
     session_start();
 }
+
+define('HS_ROOT_DIR', dirname(__DIR__));
+$__hsScriptDir = str_replace('\\', '/', realpath(dirname($_SERVER['SCRIPT_FILENAME'] ?? HS_ROOT_DIR)) ?: HS_ROOT_DIR);
+$__hsRootReal  = str_replace('\\', '/', realpath(HS_ROOT_DIR) ?: HS_ROOT_DIR);
+$__hsSub = trim(str_replace($__hsRootReal, '', $__hsScriptDir), '/');
+$__hsDepth = $__hsSub === '' ? 0 : count(explode('/', $__hsSub));
+define('HS_REL', str_repeat('../', $__hsDepth));
 
 require_once dirname(__DIR__) . '/config/db.php';
 require_once __DIR__ . '/data.php';
 require_once __DIR__ . '/validation.php';
 require_once __DIR__ . '/icons.php';
+require_once __DIR__ . '/security.php';
+hs_check_csrf();
 
 function e($val): string {
     return htmlspecialchars((string)($val ?? ''), ENT_QUOTES, 'UTF-8');
@@ -36,8 +47,13 @@ function hs_flash_get(): ?array {
     return null;
 }
 
+function hs_url(string $path): string {
+    if ($path === '' || preg_match('#^(https?:|/|data:|mailto:)#i', $path)) return $path;
+    return HS_REL . ltrim($path, '/');
+}
+
 function hs_redirect(string $url): never {
-    header('Location: ' . $url);
+    header('Location: ' . hs_url($url));
     exit;
 }
 
@@ -46,28 +62,67 @@ function hs_current_user(): ?array {
     if ($uid <= 0) {
         return null;
     }
-    $stmt = hs_db()->prepare('SELECT id, full_name, email, country_code, mobile, role, onboarding_completed, is_active FROM users WHERE id = :id LIMIT 1');
+    $stmt = hs_db()->prepare('SELECT id, full_name, email, country_code, mobile, role, onboarding_completed, is_active, password_hash FROM users WHERE id = :id LIMIT 1');
     $stmt->execute([':id' => $uid]);
     $u = $stmt->fetch();
-    if (!$u || (int)$u['is_active'] !== 1) {
+    if (!$u || (int)$u['is_active'] !== 1 || (!empty($_SESSION['hs_auth_hash']) && !hash_equals($_SESSION['hs_auth_hash'],hash('sha256',$u['password_hash'])))) {
+        unset($_SESSION['hs_user_id'],$_SESSION['hs_auth_hash']);
         return null;
     }
+    $_SESSION['hs_auth_hash'] = hash('sha256',$u['password_hash']);
+    unset($u['password_hash']);
     $_SESSION['hs_name'] = (string)$u['full_name'];
     $_SESSION['hs_role'] = (string)($u['role'] ?? '');
     $_SESSION['hs_onboarding_completed'] = (int)$u['onboarding_completed'];
     return $u;
 }
 
+function hs_user_has_employer(int $userId): bool {
+    if ($userId <= 0) return false;
+    $st = hs_db()->prepare('SELECT 1 FROM employer_profiles WHERE user_id = :uid LIMIT 1');
+    $st->execute([':uid' => $userId]);
+    return (bool)$st->fetchColumn();
+}
+
+function hs_user_has_seeker(int $userId): bool {
+    if ($userId <= 0) return false;
+    $st = hs_db()->prepare('SELECT 1 FROM seeker_profiles WHERE user_id = :uid LIMIT 1');
+    $st->execute([':uid' => $userId]);
+    return (bool)$st->fetchColumn();
+}
+
+function hs_active_role(array $user): string {
+    $uid = (int)$user['id'];
+    if (($user['role'] ?? '') === 'admin') return 'admin';
+    $sessRole = (string)($_SESSION['hs_active_role'] ?? '');
+    if ($sessRole === 'employer' && hs_user_has_employer($uid)) return 'employer';
+    if ($sessRole === 'job_seeker' && hs_user_has_seeker($uid)) return 'job_seeker';
+    $hasEmp = hs_user_has_employer($uid);
+    $hasSk = hs_user_has_seeker($uid);
+    if ($hasEmp) return 'employer'; // A4: both exist -> employer Home; only employer -> employer Home
+    if ($hasSk) return 'job_seeker';
+    return (string)($user['role'] ?? '');
+}
+
 function hs_redirect_for_user(array $user): never {
+    $uid = (int)$user['id'];
+    if (($user['role'] ?? '') === 'admin') hs_redirect('admin/dashboard.php');
+    $hasEmp = hs_user_has_employer($uid);
+    $hasSk  = hs_user_has_seeker($uid);
+    if ($hasEmp) {
+        $_SESSION['hs_active_role'] = 'employer';
+        $_SESSION['hs_role'] = 'employer';
+        hs_redirect('employer/home.php');
+    }
+    if ($hasSk) {
+        $_SESSION['hs_active_role'] = 'job_seeker';
+        $_SESSION['hs_role'] = 'job_seeker';
+        hs_redirect('seeker/home.php');
+    }
     $role = (string)($user['role'] ?? '');
-    $done = (int)($user['onboarding_completed'] ?? 0) === 1;
-    if ($role === '') {
-        hs_redirect('onboarding.php');
-    }
-    if (!$done) {
-        hs_redirect($role === 'employer' ? 'onboarding-employer.php' : 'onboarding-seeker.php');
-    }
-    hs_redirect($role === 'employer' ? 'employer-home.php' : 'seeker-home.php');
+    if ($role === 'employer') hs_redirect('onboarding/employer.php');
+    if ($role === 'job_seeker') hs_redirect('onboarding/seeker.php');
+    hs_redirect('onboarding/index.php');
 }
 
 function hs_require_auth(): array {
@@ -81,40 +136,41 @@ function hs_require_auth(): array {
 
 function hs_require_employer(): array {
     $u = hs_require_auth();
-    $role = (string)($u['role'] ?? '');
-    if ($role === 'job_seeker') {
-        hs_flash_set('Access restricted: you are signed in as a Job Seeker.', 'err');
-        hs_redirect('seeker-home.php');
+    if (($u['role'] ?? '') === 'admin') hs_redirect('admin/dashboard.php');
+    $uid = (int)$u['id'];
+    if (!hs_user_has_employer($uid)) {
+        if (hs_user_has_seeker($uid) && ($_SESSION['hs_active_role'] ?? '') !== 'employer') {
+            hs_flash_set('Access restricted: you are signed in as a Job Seeker.', 'err');
+            hs_redirect('seeker/home.php');
+        }
+        hs_redirect('onboarding/employer.php');
     }
-    if ($role !== 'employer') {
-        hs_redirect('onboarding.php');
-    }
-    if ((int)$u['onboarding_completed'] !== 1) {
-        hs_redirect('onboarding-employer.php');
-    }
+    $_SESSION['hs_active_role'] = 'employer';
+    $_SESSION['hs_role'] = 'employer';
     return $u;
 }
 
 function hs_require_seeker(): array {
     $u = hs_require_auth();
-    $role = (string)($u['role'] ?? '');
-    if ($role === 'employer') {
-        hs_flash_set('Access restricted: you are signed in as an Employer.', 'err');
-        hs_redirect('employer-home.php');
+    if (($u['role'] ?? '') === 'admin') hs_redirect('admin/dashboard.php');
+    $uid = (int)$u['id'];
+    if (!hs_user_has_seeker($uid)) {
+        if (hs_user_has_employer($uid) && ($_SESSION['hs_active_role'] ?? '') !== 'job_seeker') {
+            hs_flash_set('Access restricted: you are signed in as an Employer.', 'err');
+            hs_redirect('employer/home.php');
+        }
+        hs_redirect('onboarding/seeker.php');
     }
-    if ($role !== 'job_seeker') {
-        hs_redirect('onboarding.php');
-    }
-    if ((int)$u['onboarding_completed'] !== 1) {
-        hs_redirect('onboarding-seeker.php');
-    }
+    $_SESSION['hs_active_role'] = 'job_seeker';
+    $_SESSION['hs_role'] = 'job_seeker';
     return $u;
 }
 
 function hs_get_employer_profile_db(int $userId): array {
     $stmt = hs_db()->prepare(
         'SELECT u.full_name, u.email, u.country_code, u.mobile,
-                ep.company_name, ep.industry, ep.location, ep.website, ep.logo,
+                ep.company_name, ep.industry, ep.location, ep.contact_number, ep.company_email,
+                ep.latitude, ep.longitude, ep.website, ep.logo,
                 ep.about, ep.position_title, ep.employment_type, ep.salary, ep.job_details
          FROM users u
          LEFT JOIN employer_profiles ep ON ep.user_id = u.id
@@ -130,11 +186,15 @@ function hs_get_employer_profile_db(int $userId): array {
         'company_name'    => $r['company_name'] ?? '',
         'industry'        => $r['industry'] ?? '',
         'location'        => $r['location'] ?? '',
+        'contact_number'  => $r['contact_number'] ?: ($r['mobile'] ?? ''),
+        'company_email'   => $r['company_email'] ?: ($r['email'] ?? ''),
+        'latitude'        => $r['latitude'] !== null ? (string)$r['latitude'] : '',
+        'longitude'       => $r['longitude'] !== null ? (string)$r['longitude'] : '',
         'website'         => $r['website'] ?? '',
         'logo'            => $r['logo'] ?: 'assets/img/company.svg',
         'about'           => $r['about'] ?? '',
         'position_title'  => $r['position_title'] ?? '',
-        'employment_type' => $r['employment_type'] ?? 'Full Time',
+        'employment_type' => $r['employment_type'] ?? 'Full time',
         'salary'          => $r['salary'] !== null ? (string)(int)(float)$r['salary'] : '',
         'job_details'     => $r['job_details'] ?? '',
     ];
@@ -143,32 +203,56 @@ function hs_get_employer_profile_db(int $userId): array {
 function hs_get_seeker_profile_db(int $userId): array {
     $stmt = hs_db()->prepare(
         'SELECT u.full_name, u.email, u.country_code, u.mobile,
-                sp.dob, sp.nationality, sp.city, sp.qualification, sp.experience,
-                sp.expected_ctc, sp.employment_type, sp.industry, sp.skills, sp.bio,
-                sp.photo, sp.resume, sp.resume_size, sp.resume_date
+                sp.dob, sp.age, sp.nationality, sp.city, sp.latitude, sp.longitude,
+                sp.qualification, sp.experience, sp.expected_ctc, sp.employment_type,
+                sp.industry, sp.industries_json, sp.company_prefs_json, sp.work_type,
+                sp.skills, sp.bio, sp.photo, sp.resume, sp.cv_name, sp.resume_size, sp.resume_date
          FROM users u
          LEFT JOIN seeker_profiles sp ON sp.user_id = u.id
          WHERE u.id = :uid LIMIT 1'
     );
     $stmt->execute([':uid' => $userId]);
     $r = $stmt->fetch() ?: [];
+    $age = $r['age'] ?? null;
+    if ($age === null && !empty($r['dob'])) {
+        try { $age = (new DateTime($r['dob']))->diff(new DateTime())->y; } catch (Throwable $e) { $age = null; }
+    }
+    $industries = json_decode((string)($r['industries_json'] ?? '[]'), true);
+    if (!is_array($industries) || empty($industries)) {
+        $industries = !empty($r['industry']) ? [$r['industry']] : [];
+    }
+    $companyPrefs = json_decode((string)($r['company_prefs_json'] ?? '[]'), true);
+    if (!is_array($companyPrefs)) $companyPrefs = [];
+
+    $stTk = hs_db()->prepare('SELECT id, ticket_name, pdf_path, pdf_name FROM seeker_tickets WHERE user_id = :uid ORDER BY id ASC LIMIT 5');
+    $stTk->execute([':uid' => $userId]);
+    $tickets = $stTk->fetchAll() ?: [];
+
     return [
         'full_name'       => $r['full_name'] ?? 'Candidate',
         'email'           => $r['email'] ?? '',
         'country_code'    => $r['country_code'] ?? '+91',
         'mobile'          => $r['mobile'] ?? '',
         'dob'             => $r['dob'] ?? '',
+        'age'             => $age !== null ? (string)(int)$age : '',
         'nationality'     => $r['nationality'] ?? 'Indian',
         'city'            => $r['city'] ?? '',
+        'latitude'        => $r['latitude'] !== null ? (string)$r['latitude'] : '',
+        'longitude'       => $r['longitude'] !== null ? (string)$r['longitude'] : '',
         'qualification'   => $r['qualification'] ?? '',
-        'experience'      => $r['experience'] ?? 'Fresher',
+        'experience'      => $r['experience'] ?? '0',
         'expected_ctc'    => $r['expected_ctc'] !== null ? (string)(int)(float)$r['expected_ctc'] : '',
-        'employment_type' => $r['employment_type'] ?? 'Full Time',
-        'industry'        => $r['industry'] ?? '',
+        'employment_type' => $r['employment_type'] ?? 'Full time',
+        'industry'        => $r['industry'] ?? ($industries[0] ?? ''),
+        'industries'      => $industries,
+        'company_prefs'   => $companyPrefs,
+        'work_type'       => $r['work_type'] ?? '',
+        'tickets'         => $tickets,
         'skills'          => $r['skills'] ?? '',
         'bio'             => $r['bio'] ?? '',
         'photo'           => $r['photo'] ?: 'assets/img/user.svg',
         'resume'          => $r['resume'] ?? '',
+        'cv_name'         => $r['cv_name'] ?: (!empty($r['resume']) ? basename((string)$r['resume']) : ''),
         'resume_size'     => $r['resume_size'] ?? '',
         'resume_date'     => $r['resume_date'] ?? '',
     ];
@@ -199,21 +283,21 @@ function hs_company_logo(string $company, int $size = 46): string {
 function hs_db_candidates_for_employer(int $employerId): array {
     $pdo = hs_db();
     $stmt = $pdo->prepare(
-        "SELECT u.id, u.full_name, sp.dob, sp.city, sp.qualification, sp.experience,
-                sp.expected_ctc, sp.industry, sp.skills, sp.photo,
+        "SELECT u.id, u.full_name, sp.dob, sp.age, sp.city, sp.qualification, sp.experience,
+                sp.expected_ctc, sp.employment_type, sp.industry, sp.skills, sp.photo, sp.resume,
                 ca.action AS emp_action
          FROM users u
          JOIN seeker_profiles sp ON sp.user_id = u.id
          LEFT JOIN candidate_actions ca ON ca.seeker_id = u.id AND ca.employer_id = :eid
-         WHERE u.role = 'job_seeker' AND u.is_active = 1
+         WHERE u.is_active = 1 AND u.id != :eid2
          ORDER BY u.id ASC"
     );
-    $stmt->execute([':eid' => $employerId]);
+    $stmt->execute([':eid' => $employerId, ':eid2' => $employerId]);
     $rows = $stmt->fetchAll();
     $out = [];
     foreach ($rows as $r) {
-        $age = 25;
-        if (!empty($r['dob'])) {
+        $age = !empty($r['age']) ? (int)$r['age'] : 25;
+        if (empty($r['age']) && !empty($r['dob'])) {
             try {
                 $age = max(18, (new DateTime($r['dob']))->diff(new DateTime())->y);
             } catch (Throwable $e) {
@@ -221,20 +305,22 @@ function hs_db_candidates_for_employer(int $employerId): array {
             }
         }
         $ctc = (float)($r['expected_ctc'] ?? 0);
-        $salStr = $ctc > 0 ? '₹' . hs_lpa($ctc / 100000) . ' LPA' : 'Negotiable';
+        $salStr = $ctc > 0 ? '₹' . number_format($ctc) : 'Negotiable';
         $skills = array_values(array_filter(array_map('trim', explode(',', (string)($r['skills'] ?? '')))));
         $out[] = [
-            'id'         => (int)$r['id'],
-            'name'       => (string)$r['full_name'],
-            'age'        => $age,
-            'role'       => (string)($r['qualification'] ?: 'Candidate'),
-            'exp'        => (string)($r['experience'] ?: 'Fresher'),
-            'industry'   => (string)($r['industry'] ?: 'General'),
-            'salary'     => $salStr,
-            'location'   => (string)($r['city'] ?: 'India'),
-            'skills'     => $skills,
-            'img'        => (string)($r['photo'] ?: 'assets/img/user.svg'),
-            'emp_action' => $r['emp_action'] ?? null,
+            'id'              => (int)$r['id'],
+            'name'            => (string)$r['full_name'],
+            'age'             => $age,
+            'role'            => (string)($r['qualification'] ?: 'Candidate'),
+            'exp'             => (string)($r['experience'] ?: '0'),
+            'industry'        => (string)($r['industry'] ?: 'General'),
+            'employment_type' => (string)($r['employment_type'] ?: 'Full time'),
+            'salary'          => $salStr,
+            'location'        => (string)($r['city'] ?: 'India'),
+            'skills'          => $skills,
+            'img'             => (string)($r['photo'] ?: 'assets/img/user.svg'),
+            'resume'          => (string)($r['resume'] ?? ''),
+            'emp_action'      => $r['emp_action'] ?? null,
         ];
     }
     return $out;
@@ -247,7 +333,7 @@ function hs_db_employer_jobs(int $employerId): array {
         "SELECT j.*,
                 (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id) AS applicants_cnt
          FROM jobs j
-         WHERE j.employer_id = :eid
+         WHERE j.employer_id = :eid AND j.is_deleted = 0
          ORDER BY j.created_at DESC, j.id DESC"
     );
     $stmt->execute([':eid' => $employerId]);
@@ -290,10 +376,10 @@ function hs_db_seeker_jobs(int $seekerId): array {
                 (SELECT a.id FROM applications a WHERE a.job_id = j.id AND a.seeker_id = :sid LIMIT 1) AS applied_id,
                 (SELECT ja.action FROM job_actions ja WHERE ja.job_id = j.id AND ja.seeker_id = :sid2 LIMIT 1) AS ja_action
          FROM jobs j
-         WHERE j.status = 'active' AND j.deadline >= CURDATE()
+         WHERE j.is_deleted = 0 AND j.status = 'active' AND j.deadline >= CURDATE() AND j.employer_id != :sid3 AND EXISTS (SELECT 1 FROM users u WHERE u.id=j.employer_id AND u.is_active=1)
          ORDER BY j.created_at DESC, j.id DESC"
     );
-    $stmt->execute([':sid' => $seekerId, ':sid2' => $seekerId]);
+    $stmt->execute([':sid' => $seekerId, ':sid2' => $seekerId, ':sid3' => $seekerId]);
     $rows = $stmt->fetchAll();
     $out = [];
     foreach ($rows as $r) {
@@ -335,7 +421,7 @@ function hs_db_apply_job(int $seekerId, int $jobId, string $status = 'Applied'):
     $pdo = hs_db();
     $pdo->beginTransaction();
     try {
-        $stJob = $pdo->prepare("SELECT id, employer_id, title, company FROM jobs WHERE id = :jid LIMIT 1");
+        $stJob = $pdo->prepare("SELECT id, employer_id, title, company FROM jobs WHERE id = :jid AND status = 'active' AND deadline >= CURDATE() AND EXISTS (SELECT 1 FROM users u WHERE u.id=jobs.employer_id AND u.is_active=1) FOR UPDATE");
         $stJob->execute([':jid' => $jobId]);
         $job = $stJob->fetch();
         if (!$job) {
@@ -350,7 +436,7 @@ function hs_db_apply_job(int $seekerId, int $jobId, string $status = 'Applied'):
             return false;
         }
 
-        $pdo->prepare('INSERT INTO applications (job_id, seeker_id, status, applied_label) VALUES (:jid, :sid, :st, :lbl)')
+        $pdo->prepare('INSERT INTO applications (job_id, seeker_id, status, seeker_interested, applied_label) VALUES (:jid, :sid, :st, 1, :lbl)')
             ->execute([':jid' => $jobId, ':sid' => $seekerId, ':st' => $status, ':lbl' => date('d M Y')]);
 
         $pdo->prepare(
@@ -362,14 +448,16 @@ function hs_db_apply_job(int $seekerId, int $jobId, string $status = 'Applied'):
         $stSk->execute([':sid' => $seekerId]);
         $skName = (string)($stSk->fetchColumn() ?: 'A candidate');
 
-        $pdo->prepare(
-            "INSERT INTO notifications (user_id, audience, notif_type, title, description, time_label, avatar_img, is_fresh, is_read)
-             VALUES (:uid, 'employer', 'match', :title, :descr, 'Just now', 'assets/img/n-star.svg', 1, 0)"
-        )->execute([
-            ':uid'   => (int)$job['employer_id'],
-            ':title' => 'New job application',
-            ':descr' => "{$skName} applied for {$job['title']} ({$job['company']}).",
-        ]);
+        hs_notify((int)$job['employer_id'],'employer','match','New job application',"{$skName} applied for {$job['title']} ({$job['company']}).");
+
+        // I1: Check if employer already accepted this candidate -> mutual match -> auto-create interview
+        $stEmpAct = $pdo->prepare("SELECT action FROM candidate_actions WHERE employer_id = :eid AND seeker_id = :sid LIMIT 1");
+        $stEmpAct->execute([':eid' => (int)$job['employer_id'], ':sid' => $seekerId]);
+        if ($stEmpAct->fetchColumn() === 'accepted') {
+            $pdo->prepare('UPDATE applications SET employer_interested = 1 WHERE job_id = :jid AND seeker_id = :sid')
+                ->execute([':jid' => $jobId, ':sid' => $seekerId]);
+            hs_create_interview_if_missing((int)$job['employer_id'], $seekerId, $jobId, 'Match Interview');
+        }
 
         $pdo->commit();
         return true;
@@ -388,10 +476,10 @@ function hs_db_invitations_for_seeker(int $seekerId): array {
                 COALESCE(j.employment, ep.employment_type, 'Full Time') AS employment,
                 COALESCE(j.min_lpa, 8) AS min_lpa,
                 COALESCE(j.max_lpa, 14) AS max_lpa
-         FROM candidate_actions ca
+         FROM invitations ca
          LEFT JOIN jobs j ON j.id = ca.job_id
          LEFT JOIN employer_profiles ep ON ep.user_id = ca.employer_id
-         WHERE ca.seeker_id = :sid AND ca.action = 'invited'
+         WHERE ca.seeker_id = :sid
          ORDER BY ca.id DESC"
     );
     $stmt->execute([':sid' => $seekerId]);
@@ -446,13 +534,15 @@ function hs_db_applied_for_seeker(int $seekerId): array {
 
 function hs_db_notifications(int $userId, string $audience): array {
     $stmt = hs_db()->prepare(
-        'SELECT id, notif_type AS type, title, description AS `desc`, time_label AS time, avatar_img AS img, is_fresh AS fresh, is_read
+        'SELECT id, notif_type AS type, title, description AS `desc`, created_at, time_label AS time, avatar_img AS img, is_fresh AS fresh, is_read
          FROM notifications
          WHERE user_id = :uid AND audience = :aud
          ORDER BY id DESC'
     );
     $stmt->execute([':uid' => $userId, ':aud' => $audience]);
-    return $stmt->fetchAll();
+    $rows=$stmt->fetchAll();
+    foreach($rows as &$row){$row['time']=date('d M, g:i A',strtotime($row['created_at']));}
+    unset($row);return $rows;
 }
 
 function hs_db_unread_count(int $userId, string $audience): int {
@@ -524,6 +614,70 @@ function hs_normalize_notification_prefs(string $role, $raw): array {
         'email'  => array_key_exists('email', $raw) ? (bool)$raw['email'] : $defaults['email'],
         'sms'    => array_key_exists('sms', $raw) ? (bool)$raw['sms'] : $defaults['sms'],
         'remind' => $remind,
+    ];
+}
+
+function hs_create_interview_if_missing(int $employerId, int $seekerId, int $jobId, string $roundTitle = 'Match Interview'): ?string {
+    $pdo = hs_db();
+    $stChk = $pdo->prepare("SELECT meeting_link FROM interviews WHERE employer_id = :eid AND seeker_id = :sid AND job_id = :jid AND status NOT IN ('Cancelled') LIMIT 1");
+    $stChk->execute([':eid' => $employerId, ':sid' => $seekerId, ':jid' => $jobId]);
+    $existing = $stChk->fetchColumn();
+    if ($existing !== false) {
+        return (string)$existing;
+    }
+
+    $link = hs_generate_meeting_link($jobId, $employerId, $seekerId);
+    $stEmp = $pdo->prepare('SELECT full_name FROM users WHERE id = :id LIMIT 1');
+    $stEmp->execute([':id' => $employerId]);
+    $empName = (string)($stEmp->fetchColumn() ?: 'Employer');
+
+    $stJob = $pdo->prepare('SELECT title, company FROM jobs WHERE id = :id LIMIT 1');
+    $stJob->execute([':id' => $jobId]);
+    $jobRow = $stJob->fetch();
+    $jobTitle = $jobRow ? (string)$jobRow['title'] : 'Open Role';
+
+    $scheduledAt = date('Y-m-d H:i:s', strtotime('+1 day 11:00:00'));
+    $pdo->prepare(
+        "INSERT INTO interviews (employer_id, seeker_id, job_id, round_title, mode, interviewer_name, scheduled_at, meeting_link, duration_mins, status)
+         VALUES (:eid, :sid, :jid, :round, 'Video call', :who, :at, :link, 45, 'Scheduled')"
+    )->execute([
+        ':eid'   => $employerId,
+        ':sid'   => $seekerId,
+        ':jid'   => $jobId > 0 ? $jobId : null,
+        ':round' => $roundTitle,
+        ':who'   => $empName,
+        ':at'    => $scheduledAt,
+        ':link'  => $link,
+    ]);
+
+    if ($jobId > 0) {
+        $pdo->prepare('UPDATE applications SET video_call_link = :link WHERE job_id = :jid AND seeker_id = :sid')
+            ->execute([':link' => $link, ':jid' => $jobId, ':sid' => $seekerId]);
+    }
+
+    hs_notify($seekerId, 'seeker', 'interview', 'Interview scheduled', "You matched for {$jobTitle}! A video interview has been scheduled.");
+    hs_notify($employerId, 'employer', 'interview', 'Interview scheduled', "Mutual match for {$jobTitle}! A video interview has been scheduled.");
+    return $link;
+}
+
+function hs_get_subscription(int $userId): array {
+    $pdo = hs_db();
+    $st = $pdo->prepare('SELECT * FROM subscriptions WHERE user_id = :uid ORDER BY id DESC LIMIT 1');
+    $st->execute([':uid' => $userId]);
+    $row = $st->fetch();
+    if (!$row) {
+        $start = date('Y-m-d');
+        $end = date('Y-m-d', strtotime('+14 days'));
+        $pdo->prepare("INSERT INTO subscriptions (user_id, plan, start_date, end_date) VALUES (:uid, 'trial', :sd, :ed)")
+            ->execute([':uid' => $userId, ':sd' => $start, ':ed' => $end]);
+        return ['plan' => 'trial', 'start_date' => $start, 'end_date' => $end, 'expired' => false];
+    }
+    $expired = (string)$row['end_date'] < date('Y-m-d');
+    return [
+        'plan'       => (string)$row['plan'],
+        'start_date' => (string)$row['start_date'],
+        'end_date'   => (string)$row['end_date'],
+        'expired'    => $expired,
     ];
 }
 

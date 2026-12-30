@@ -46,7 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['form_action'] ?? '') === '
 
     if (empty($errors)) {
         $sal_num = (float)$clean['salary'];
-        $sal_max = round($sal_num * 1.25, 1);
+        $sal_max = ($editing_job && $sal_num === (float)$editing_job['min_lpa']) ? (float)$editing_job['max_lpa'] : round($sal_num * 1.25, 1);
         $skills_arr = array_values(array_filter(array_map('trim', explode(',', $clean['required_skills']))));
 
         if ($editing_job) {
@@ -135,7 +135,7 @@ require __DIR__ . '/includes/head.php';
     <span>All fields required</span>
   </div>
 
-  <form method="post" action="employer-create-job.php<?= $editing_job ? '?edit=' . (int)$editing_job['id'] : '' ?>" id="newPostJobForm" class="form" novalidate>
+  <form method="post" action="employer-create-job.php<?= $editing_job ? '?edit=' . (int)$editing_job['id'] : '' ?>" id="newPostJobForm" class="form" novalidate><?= hs_csrf_field() ?>
     <input type="hidden" name="form_action" value="create_job">
     <?php if ($editing_job): ?>
       <input type="hidden" name="edit_job_id" value="<?= (int)$editing_job['id'] ?>">

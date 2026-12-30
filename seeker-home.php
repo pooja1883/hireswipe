@@ -18,7 +18,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (hs_db_apply_job($uid, $jid, 'Applied')) {
                 hs_flash_set('Interested / Applied to ' . $jRow['title'] . ' at ' . $jRow['company'] . '!', 'ok');
             } else {
-                hs_flash_set('You have already applied to ' . $jRow['title'] . '.', 'ok');
+                hs_flash_set('Application not submitted (already applied or job unavailable): ' . $jRow['title'] . '.', 'err');
             }
         }
         hs_redirect('seeker-home.php');
@@ -40,6 +40,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $sp = hs_get_seeker_profile_db($uid);
 $swipe_queue = array_values(array_filter($all_jobs, fn($j) => !$j['is_applied'] && ($j['ja_action'] ?? '') !== 'skipped'));
+$mySkills=array_map(fn($s)=>strtolower(trim($s)),explode(',',(string)$sp['skills']));
+usort($swipe_queue,fn($a,$b)=>count(array_intersect($mySkills,array_map('strtolower',$b['skills']))) <=> count(array_intersect($mySkills,array_map('strtolower',$a['skills']))));
+
 $unread_cnt = hs_db_unread_count($uid, 'seeker');
 $pop_notifs = array_slice(hs_db_notifications($uid, 'seeker'), 0, 4);
 $flash = hs_flash_get();
@@ -68,7 +71,7 @@ require __DIR__ . '/includes/head.php';
       <div class="npop" id="npop" hidden role="dialog" aria-label="Notifications">
         <div class="npop-h">
           <div><h2>Notifications</h2><small><?= $unread_cnt ? $unread_cnt . ' new' : 'All caught up' ?></small></div>
-          <form method="post" action="seeker-home.php"><button type="submit" name="seeker_action" value="mark_pop_read" class="small-btn">Mark all read</button></form>
+          <form method="post" action="seeker-home.php"><?= hs_csrf_field() ?><button type="submit" name="seeker_action" value="mark_pop_read" class="small-btn">Mark all read</button></form>
         </div>
         <div class="npop-list">
           <?php foreach ($pop_notifs as $n): ?>
@@ -132,11 +135,11 @@ require __DIR__ . '/includes/head.php';
       <?php endforeach; ?>
     </div>
 
-    <form method="post" action="seeker-home.php" id="form-job-skip" class="hidden">
+    <form method="post" action="seeker-home.php" id="form-job-skip" class="hidden"><?= hs_csrf_field() ?>
       <input type="hidden" name="seeker_action" value="swipe_skip">
       <input type="hidden" name="job_id" value="<?= (int)$top_job['id'] ?>">
     </form>
-    <form method="post" action="seeker-home.php" id="form-job-apply" class="hidden">
+    <form method="post" action="seeker-home.php" id="form-job-apply" class="hidden"><?= hs_csrf_field() ?>
       <input type="hidden" name="seeker_action" value="swipe_apply">
       <input type="hidden" name="job_id" value="<?= (int)$top_job['id'] ?>">
     </form>
@@ -152,7 +155,7 @@ require __DIR__ . '/includes/head.php';
       <p style="max-width:340px;margin:.4rem auto 1.25rem">You've reviewed every available job recommendation for now. Explore more roles through the Apply tab.</p>
       <div style="display:flex;gap:.6rem;justify-content:center;flex-wrap:wrap">
         <a href="seeker-jobs.php?tab=more" class="btn btn-primary sm">Explore More Jobs</a>
-        <form method="post" action="seeker-home.php" style="display:inline">
+        <form method="post" action="seeker-home.php" style="display:inline"><?= hs_csrf_field() ?>
           <input type="hidden" name="seeker_action" value="reset_swipe">
           <button type="submit" class="btn btn-ghost sm">Review again</button>
         </form>

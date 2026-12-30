@@ -56,7 +56,7 @@ require __DIR__ . '/includes/head.php';
           <li><?= hs_ic('clock') ?><?= e($c['exp']) ?></li>
           <li><?= hs_ic('wallet') ?><?= e($c['salary']) ?></li>
         </ul>
-        <div class="tags"><?php foreach ($c['skills'] as $s): ?><span class="tag sm"><?= e($s) ?></span><?php endforeach; ?></div>
+        <a class="small-btn" href="employer-applicants.php?candidate=<?= (int)$c['id'] ?>">Invite candidate</a><div class="tags"><?php foreach ($c['skills'] as $s): ?><span class="tag sm"><?= e($s) ?></span><?php endforeach; ?></div>
       </div>
     </article>
   <?php endforeach; ?>

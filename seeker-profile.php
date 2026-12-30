@@ -85,7 +85,7 @@ require __DIR__ . '/includes/head.php';
 <div class="sec-t">Resume / CV</div>
 <div class="rows" id="pres">
   <?php if (!empty($sp['resume'])): ?>
-    <div class="r"><span class="fileic"><?= hs_ic('file') ?></span><div style="flex:1;min-width:0"><b style="display:block;text-align:left;word-break:break-all"><?= e(basename((string)$sp['resume'])) ?></b><small style="color:var(--muted)"><?= e(($sp['resume_size'] ?: '248 KB') . ' · Uploaded ' . ($sp['resume_date'] ?: 'Recently')) ?></small></div><span class="badge b2">Uploaded</span></div>
+    <div class="r"><span class="fileic"><?= hs_ic('file') ?></span><div style="flex:1;min-width:0"><b style="display:block;text-align:left;word-break:break-all"><?= e(basename((string)$sp['resume'])) ?></b><small style="color:var(--muted)"><?= e(($sp['resume_size'] ?: '248 KB') . ' · Uploaded ' . ($sp['resume_date'] ?: 'Recently')) ?></small></div><a class="small-btn" href="resume-download.php?id=<?= $uid ?>">Download</a></div>
   <?php else: ?>
     <div class="r"><span>No resume uploaded</span></div>
   <?php endif; ?>
@@ -93,7 +93,7 @@ require __DIR__ . '/includes/head.php';
 <div class="cvact">
   <a class="btn btn-ghost sm" href="seeker-edit-profile.php"><?= !empty($sp['resume']) ? 'Replace CV' : 'Upload CV' ?></a>
   <?php if (!empty($sp['resume'])): ?>
-    <form method="post" action="seeker-profile.php" style="display:inline"><button type="submit" name="remove_cv" value="1" class="btn btn-ghost sm" style="color:var(--err)">Remove</button></form>
+    <form method="post" action="seeker-profile.php" style="display:inline"><?= hs_csrf_field() ?><button type="submit" name="remove_cv" value="1" class="btn btn-ghost sm" style="color:var(--err)">Remove</button></form>
   <?php endif; ?>
 </div>
 
@@ -101,7 +101,7 @@ require __DIR__ . '/includes/head.php';
 <a class="bell-row" href="seeker-notifications.php"><span class="ic"><?= hs_ic('bell') ?></span><div><b>All notifications</b><small><?= $unread_cnt ? $unread_cnt . ' unread' : 'All caught up' ?></small></div><span style="color:var(--muted)"><?= hs_ic('chevron') ?></span></a>
 <a class="bell-row" href="seeker-settings.php"><span class="ic"><?= hs_ic('settings') ?></span><div><b>Notification settings</b><small>Choose what you hear about</small></div><span style="color:var(--muted)"><?= hs_ic('chevron') ?></span></a>
 
-<a class="btn btn-ghost logout" href="logout.php" style="margin-top:1.1rem;padding:.8rem">Sign out</a>
+<form method="post" action="logout.php" style="display:inline"><?= hs_csrf_field() ?><button type="submit" class="btn btn-ghost logout"  style="margin-top:1.1rem;padding:.8rem">Sign out</button></form>
 </div>
 <?php require __DIR__ . '/includes/bnav.php'; ?>
 </body></html>

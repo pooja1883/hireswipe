@@ -3,6 +3,15 @@ require_once __DIR__ . '/includes/bootstrap.php';
 $user = hs_require_employer();
 $uid = (int)$user['id'];
 
+$pdo=hs_db();
+if ($_SERVER['REQUEST_METHOD']==='POST') {
+  $jid=(int)($_POST['job_id']??0); $action=$_POST['job_action']??'';
+  if ($action==='close') $q=$pdo->prepare("UPDATE jobs SET status='closed' WHERE id=? AND employer_id=?");
+  elseif ($action==='reopen') $q=$pdo->prepare("UPDATE jobs SET status='active' WHERE id=? AND employer_id=? AND deadline>=CURDATE()");
+  else $q=null;
+  if($q){$q->execute([$jid,$uid]); hs_flash_set($q->rowCount()?'Job status updated.':'No change: check ownership and application deadline.', $q->rowCount()?'ok':'err');}
+  hs_redirect('employer-jobs.php');
+}
 $ep = hs_get_employer_profile_db($uid);
 $all_jobs = hs_db_employer_jobs($uid);
 $flash = hs_flash_get();
@@ -74,7 +83,11 @@ require __DIR__ . '/includes/head.php';
           <span>Posted <?= e($j['posted'] ?? 'Just now') ?> · <?= (int)($j['applicants'] ?? 0) ?> applicants</span>
           <div style="display:flex;gap:.75rem;align-items:center"><a class="small-btn" href="employer-create-job.php?edit=<?= (int)$j['id'] ?>">Edit</a><button type="button" class="small-btn" data-map="<?= $i ?>" data-loc="<?= e($j['location']) ?>">View on map</button></div>
         </div>
-        <div class="mapbox hidden" id="map<?= $i ?>"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.6rem">
+          <a class="btn btn-ghost sm" href="employer-applicants.php?job_id=<?= (int)$j['id'] ?>">View applicants</a>
+          <form method="post"><?= hs_csrf_field() ?><input type="hidden" name="job_id" value="<?= (int)$j['id'] ?>">
+          <button class="btn btn-ghost sm" name="job_action" value="<?= $j['status']==='active'?'close':'reopen' ?>"><?= $j['status']==='active'?'Close / archive':'Reopen' ?></button></form>
+        </div><div class="mapbox hidden" id="map<?= $i ?>"></div>
       </div>
     </article>
   <?php endforeach; ?>

@@ -1,0 +1,32 @@
+Phase 1: authentication and password reset, CSRF, demo OTP and seed password.
+Phase 2: database and recruitment workflow (invitations, application status,
+saved jobs, archive/reopen, applicant CSV, admin).
+Phase 3: secure uploads, fixed interview times, meeting link, rescheduling
+and notifications.
+Phase 4: packaging and validation.
+
+Automated checks: PHP syntax lint, JavaScript syntax checks, SQL import
+using MariaDB bootstrap on an isolated fresh database, password verification
+and validation unit test. The environment disallowed the database server's
+Unix socket, so full HTTP/PDO integration tests in XAMPP were not completed.
+
+Manual XAMPP smoke-test:
+1. Import the SQL, sign in as both demo roles and admin.
+2. Register a new account, onboard/complete profile, sign out/in.
+3. Create a job, edit it, find it as a seeker, save it and apply.
+4. Check the employer applicant list, update status and inspect notification.
+5. Invite a candidate, accept on seeker side, check the application.
+6. Upload PDF resume and photo; employer of an applied job can download.
+7. Close job and confirm it disappears from the seeker feed; reopen.
+8. Schedule interview with fixed date and real link, refresh and confirm
+   time is unchanged; reschedule and cancel; inspect seeker notifications.
+9. Try employer page as seeker, verify redirect.
+10. Request password reset, use local mailbox link, reset once; reuse fails.
+11. Export applicant CSV and verify admin dashboard and deactivation.
+
+Expanded demo dataset verification:
+- Imported database/hireswipe.sql into a fresh isolated MariaDB database.
+- Checked expected counts of users, profiles, jobs, applications, invitations,
+  interviews, saved jobs, notifications and resume references.
+- Checked job ownership consistency for interview and invitation records.
+- Rendered and reviewed all five fictional PDF resumes.

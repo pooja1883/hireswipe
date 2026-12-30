@@ -9,7 +9,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $full_name = trim((string)($_POST['full_name'] ?? ''));
     $email     = strtolower(trim((string)($_POST['email'] ?? '')));
     $cc        = trim((string)($_POST['country_code'] ?? '+91'));
-    $mobile    = trim((string)($_POST['mobile'] ?? ''));
+    $mobile    = preg_replace('/\D+/', '', trim((string)($_POST['mobile'] ?? '')));
     $dob       = trim((string)($_POST['dob'] ?? ''));
     $nat       = trim((string)($_POST['nationality'] ?? 'Indian'));
     $city      = trim((string)($_POST['city'] ?? ''));
@@ -21,28 +21,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $skills    = trim((string)($_POST['skills'] ?? ''));
     $bio       = trim((string)($_POST['bio'] ?? ''));
 
-    if ($full_name === '') $errors['full_name'] = 'Full name is required.';
+    if ($full_name === '' || strlen($full_name)>120) $errors['full_name'] = 'Full name is required.';
     if ($e1 = hs_val_email($email)) $errors['email'] = $e1;
-    if ($e2 = hs_val_indian_mobile($mobile)) $errors['mobile'] = $e2;
+    if ($e2 = hs_val_phone($cc,$mobile)) $errors['mobile'] = $e2;
+    if ($dob!=='' && (!hs_valid_date($dob)||$dob>date('Y-m-d'))) $errors['dob']='Invalid date of birth.';
     if ($city === '') $errors['city'] = 'Current city is required.';
     if ($qual === '') $errors['qualification'] = 'Highest qualification is required.';
 
     if (empty($errors)) {
-        $resume_name = $sp['resume'];
-        $resume_size = $sp['resume_size'];
-        $resume_date = $sp['resume_date'];
-        if (!empty($_FILES['cv']['name']) && is_uploaded_file((string)$_FILES['cv']['tmp_name'])) {
-            $ext = strtolower(pathinfo((string)$_FILES['cv']['name'], PATHINFO_EXTENSION));
-            if (in_array($ext, ['pdf', 'doc', 'docx'], true) && (int)$_FILES['cv']['size'] <= 5 * 1024 * 1024) {
-                $fname = 'resume_' . $uid . '_' . time() . '.' . $ext;
-                if (move_uploaded_file((string)$_FILES['cv']['tmp_name'], __DIR__ . '/uploads/resumes/' . $fname)) {
-                    $resume_name = 'uploads/resumes/' . $fname;
-                    $resume_size = round(((int)$_FILES['cv']['size']) / 1024) . ' KB';
-                    $resume_date = date('d M Y');
-                }
-            }
-        }
-
+        $resume_name=$sp['resume'];$resume_size=$sp['resume_size'];$resume_date=$sp['resume_date'];$photo_path=$sp['photo'];
+        try{
+          $photo=hs_upload('profile_photo','profiles',$uid);if($photo)$photo_path=$photo['path'];
+          $cv=hs_upload('cv','resumes',$uid);if($cv){$resume_name=$cv['path'];$resume_size=$cv['size'];$resume_date=$cv['date'];}
+        }catch(RuntimeException $ex){hs_flash_set($ex->getMessage(),'err');hs_redirect('seeker-edit-profile.php');}
         $pdo = hs_db();
         $pdo->beginTransaction();
         try {
@@ -56,12 +47,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                  ON DUPLICATE KEY UPDATE dob = VALUES(dob), nationality = VALUES(nationality), city = VALUES(city),
                  qualification = VALUES(qualification), experience = VALUES(experience), expected_ctc = VALUES(expected_ctc),
                  employment_type = VALUES(employment_type), industry = VALUES(industry), skills = VALUES(skills),
-                 bio = VALUES(bio), resume = VALUES(resume), resume_size = VALUES(resume_size), resume_date = VALUES(resume_date), updated_at = NOW()'
+                 bio = VALUES(bio), photo = VALUES(photo), resume = VALUES(resume), resume_size = VALUES(resume_size), resume_date = VALUES(resume_date), updated_at = NOW()'
             )->execute([
                 ':uid' => $uid, ':dob' => $dob_db, ':nat' => $nat ?: 'Indian', ':city' => $city,
                 ':qual' => $qual, ':exp' => $exp, ':ctc' => $ctc_db, ':etype' => $emp_type,
                 ':ind' => $ind ?: null, ':skills' => $skills ?: null, ':bio' => $bio ?: null,
-                ':photo' => $sp['photo'] ?: 'assets/img/user.svg', ':resume' => $resume_name,
+                ':photo' => $photo_path, ':resume' => $resume_name,
                 ':rsize' => $resume_size, ':rdate' => $resume_date,
             ]);
             $pdo->commit();
@@ -75,6 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+$flash=hs_flash_get();
 $page_title  = 'Edit profile | HireSwipe';
 $extra_css   = ['assets/employer.css'];
 require __DIR__ . '/includes/head.php';
@@ -82,8 +74,10 @@ require __DIR__ . '/includes/head.php';
 <body class="emp" data-page="edit" data-role="seeker">
 <div class="app">
 <div class="topbar"><a class="iconbtn" href="seeker-profile.php" aria-label="Back"><?= hs_ic('back') ?></a><h1>Edit profile</h1></div>
-<form method="post" action="seeker-edit-profile.php" enctype="multipart/form-data" class="form" novalidate>
-  <div class="sec-t">Personal details</div>
+<?php if($flash):?><div class="alert <?= e($flash['type']) ?>"><?= e($flash['msg']) ?></div><?php endif;?>
+<?php foreach($errors as $error):?><div class="alert err"><?= e($error) ?></div><?php endforeach;?>
+<form method="post" action="seeker-edit-profile.php" enctype="multipart/form-data" class="form" novalidate><?= hs_csrf_field() ?>
+  <div class="field"><label>Change profile photo</label><input type="file" name="profile_photo" accept="image/png,image/jpeg,image/webp"></div><div class="sec-t">Personal details</div>
   <div class="ecard">
     <div class="field"><label>Full name <span class="req">*</span></label><input name="full_name" value="<?= e($_POST['full_name'] ?? $sp['full_name']) ?>" required><?php if (!empty($errors['full_name'])): ?><div class="ferr"><?= e($errors['full_name']) ?></div><?php endif; ?></div>
     <div class="field"><label>Email <span class="req">*</span></label><input type="email" name="email" value="<?= e($_POST['email'] ?? $sp['email']) ?>" required><?php if (!empty($errors['email'])): ?><div class="ferr"><?= e($errors['email']) ?></div><?php endif; ?></div>

@@ -75,7 +75,7 @@ require __DIR__ . '/includes/head.php';
 <a class="bell-row" href="employer-notifications.php"><span class="ic"><?= hs_ic('bell') ?></span><div><b>All notifications</b><small><?= $unread_cnt ? $unread_cnt . ' unread' : 'All caught up' ?></small></div><span style="color:var(--muted)"><?= hs_ic('chevron') ?></span></a>
 <a class="bell-row" href="employer-settings.php"><span class="ic"><?= hs_ic('settings') ?></span><div><b>Notification settings</b><small>Choose what you hear about</small></div><span style="color:var(--muted)"><?= hs_ic('chevron') ?></span></a>
 
-<a class="btn btn-ghost logout" href="logout.php" style="margin-top:1.1rem;padding:.8rem">Sign out</a>
+<form method="post" action="logout.php" style="display:inline"><?= hs_csrf_field() ?><button type="submit" class="btn btn-ghost logout"  style="margin-top:1.1rem;padding:.8rem">Sign out</button></form>
 </div>
 <?php require __DIR__ . '/includes/bnav.php'; ?>
 </body></html>

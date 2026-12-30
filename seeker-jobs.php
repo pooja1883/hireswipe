@@ -9,25 +9,25 @@ $all_jobs = hs_db_seeker_jobs($uid);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $act = $_POST['apply_action'] ?? '';
 
-    if ($act === 'accept_inv' || $act === 'reject_inv') {
-        $inv_id = (int)($_POST['inv_id'] ?? 0);
-        if ($inv_id > 0) {
-            $stInv = $pdo->prepare('SELECT * FROM candidate_actions WHERE id = :id AND seeker_id = :sid LIMIT 1');
-            $stInv->execute([':id' => $inv_id, ':sid' => $uid]);
-            $inv = $stInv->fetch();
-            if ($inv) {
-                if ($act === 'accept_inv') {
-                    $pdo->prepare("UPDATE candidate_actions SET invitation_status = 'Accepted', updated_at = NOW() WHERE id = :id")
-                        ->execute([':id' => $inv_id]);
-                    if (!empty($inv['job_id'])) {
-                        hs_db_apply_job($uid, (int)$inv['job_id'], 'Applied');
-                    }
-                    hs_flash_set('Invitation accepted! Added to your Applied tab.', 'ok');
-                } else {
-                    $pdo->prepare("UPDATE candidate_actions SET invitation_status = 'Rejected', updated_at = NOW() WHERE id = :id")
-                        ->execute([':id' => $inv_id]);
-                    hs_flash_set('Invitation declined.', 'ok');
-                }
+    if ($act === 'save' || $act === 'unsave') {
+        $jid=(int)($_POST['job_id']??0);
+        if($act==='save') $pdo->prepare("INSERT IGNORE INTO saved_jobs (seeker_id,job_id) SELECT ?,id FROM jobs WHERE id=? AND status='active' AND deadline>=CURDATE()")->execute([$uid,$jid]);
+        else $pdo->prepare("DELETE FROM saved_jobs WHERE seeker_id=? AND job_id=?")->execute([$uid,$jid]);
+        hs_redirect('seeker-saved.php');
+    } elseif ($act === 'accept_inv' || $act === 'reject_inv') {
+        $inv_id=(int)($_POST['inv_id']??0);
+        $q=$pdo->prepare("SELECT * FROM invitations WHERE id=? AND seeker_id=? AND invitation_status='Pending'");
+        $q->execute([$inv_id,$uid]); $inv=$q->fetch();
+        if($inv) {
+            $accepted=$act==='accept_inv';
+            if ($accepted && !hs_db_is_job_applied($uid,(int)$inv['job_id']) && !hs_db_apply_job($uid,(int)$inv['job_id'])) {
+                hs_flash_set('This role is unavailable or application failed.','err');
+            } else {
+                $status=$accepted?'Accepted':'Rejected';
+                $q=$pdo->prepare("UPDATE invitations SET invitation_status=? WHERE id=? AND seeker_id=? AND invitation_status='Pending'");
+                $q->execute([$status,$inv_id,$uid]);
+                if($q->rowCount()) hs_notify((int)$inv['employer_id'],'employer','match','Invitation response',$user['full_name'].' '.$status.' your invitation.');
+                hs_flash_set('Invitation '.$status.'.');
             }
         }
         hs_redirect('seeker-jobs.php?tab=invitation');
@@ -86,7 +86,7 @@ require __DIR__ . '/includes/head.php';
 
 <div class="topbar">
   <div style="flex:1">
-    <h1>Apply</h1>
+    <h1>Apply</h1><a class="small-btn" href="seeker-saved.php">Saved jobs</a>
     <p style="color:var(--muted);font-size:.82rem">Manage invitations, track applications, and discover more jobs</p>
   </div>
 </div>
@@ -138,12 +138,12 @@ require __DIR__ . '/includes/head.php';
             <span><?= e($inv['employment'] ?? 'Full Time') ?></span>
             <?php if ($st === 'Pending'): ?>
               <div class="card-actions">
-                <form method="post" action="seeker-jobs.php?tab=invitation" style="display:inline">
+                <form method="post" action="seeker-jobs.php?tab=invitation" style="display:inline"><?= hs_csrf_field() ?>
                   <input type="hidden" name="apply_action" value="reject_inv">
                   <input type="hidden" name="inv_id" value="<?= (int)$inv['id'] ?>">
                   <button type="submit" class="btn btn-ghost sm" style="color:var(--err)">Reject</button>
                 </form>
-                <form method="post" action="seeker-jobs.php?tab=invitation" style="display:inline">
+                <form method="post" action="seeker-jobs.php?tab=invitation" style="display:inline"><?= hs_csrf_field() ?>
                   <input type="hidden" name="apply_action" value="accept_inv">
                   <input type="hidden" name="inv_id" value="<?= (int)$inv['id'] ?>">
                   <button type="submit" class="btn btn-primary sm">Accept</button>
@@ -265,10 +265,10 @@ require __DIR__ . '/includes/head.php';
             <?php if ($is_ap): ?>
               <span class="status-pill shortlisted">Applied ✓</span>
             <?php else: ?>
-              <form method="post" action="seeker-jobs.php?tab=more" style="display:inline">
+              <form method="post" action="seeker-jobs.php?tab=more" style="display:inline"><?= hs_csrf_field() ?>
                 <input type="hidden" name="apply_action" value="apply_more">
                 <input type="hidden" name="job_id" value="<?= (int)$j['id'] ?>">
-                <button type="submit" class="btn btn-primary sm">Apply</button>
+                <button type="submit" class="btn btn-primary sm">Apply</button><button type="submit" class="btn btn-ghost sm" name="apply_action" value="save">Save job</button>
               </form>
             <?php endif; ?>
           </div>

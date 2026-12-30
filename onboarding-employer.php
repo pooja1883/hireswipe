@@ -2,6 +2,7 @@
 require_once __DIR__ . '/includes/bootstrap.php';
 
 $user = hs_require_auth();
+if ($user['role'] === 'admin') hs_redirect('admin-dashboard.php');
 if ((string)$user['role'] === 'job_seeker') {
     hs_flash_set('Access restricted: Job Seekers cannot access Employer onboarding.', 'err');
     hs_redirect('seeker-home.php');
@@ -24,17 +25,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $salary_raw      = trim((string)($_POST['salary'] ?? ''));
     $job_details     = trim((string)($_POST['job_details'] ?? ''));
 
-    $logo_path = $ep['logo'] ?: 'assets/img/company.svg';
-    if (!empty($_FILES['company_logo']['name']) && is_uploaded_file((string)$_FILES['company_logo']['tmp_name'])) {
-        $ext = strtolower(pathinfo((string)$_FILES['company_logo']['name'], PATHINFO_EXTENSION));
-        if (in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true) && (int)$_FILES['company_logo']['size'] <= 2 * 1024 * 1024) {
-            $fname = 'logo_' . $uid . '_' . time() . '.' . $ext;
-            if (move_uploaded_file((string)$_FILES['company_logo']['tmp_name'], __DIR__ . '/uploads/logos/' . $fname)) {
-                $logo_path = 'uploads/logos/' . $fname;
-            }
-        }
-    }
-
+    $logo_path=$ep['logo'];
+    if($company_name===''||$industry===''||$location===''||($website!==''&&!hs_valid_web($website))){hs_flash_set('Enter valid company, industry, location and website.','err');hs_redirect('onboarding-employer.php');}
+    try{$logo=hs_upload('company_logo','logos',$uid);if($logo)$logo_path=$logo['path'];}
+    catch(RuntimeException $ex){hs_flash_set($ex->getMessage(),'err');hs_redirect('onboarding-employer.php');}
     $sal_db = ($salary_raw !== '' && is_numeric($salary_raw) && (float)$salary_raw >= 0) ? (float)$salary_raw : null;
 
     $pdo = hs_db();
@@ -63,6 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+$flash = hs_flash_get();
 $initials = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', (string)$user['full_name']) ?: 'PY', 0, 2));
 $page_title = 'Employer Setup | HireSwipe';
 require __DIR__ . '/includes/head.php';
@@ -70,10 +65,12 @@ require __DIR__ . '/includes/head.php';
 <body class="onboarding-page">
 <header class="nav"><div class="nav-in">
 <a class="brand" href="index.php"><span class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg></span>Hire<b>Swipe</b></a>
-<div class="nav-actions"><span class="avatar"><?= e($initials) ?></span><a class="btn btn-ghost" href="logout.php">Sign Out</a></div></div></header>
+<div class="nav-actions"><span class="avatar"><?= e($initials) ?></span><?php if($flash):?><div class="alert <?= e($flash['type']) ?>"><?= e($flash['msg']) ?></div><?php endif;?>
+<form method="post" action="logout.php" style="display:inline"><?= hs_csrf_field() ?><button type="submit" class="btn btn-ghost" >Sign Out</button></form></div></div></header>
 <main>
 <div class="wrap"><div class="head"><span class="eyebrow">Step 2 of 2</span><h1>Set up your hiring profile</h1><p>Tell us about your company and the role you're hiring for.</p></div>
-<div class="card xl" style="max-width:none"><form method="post" action="onboarding-employer.php" enctype="multipart/form-data" class="form">
+<div class="card xl" style="max-width:none"><?php if($flash):?><div class="alert <?= e($flash['type']) ?>"><?= e($flash['msg']) ?></div><?php endif;?>
+<form method="post" action="onboarding-employer.php" enctype="multipart/form-data" class="form"><?= hs_csrf_field() ?>
 <div class="section">Company</div>
 <div class="row"><div class="field"><label>Company name <span class="req">*</span></label><input name="company_name" value="<?= e($ep['company_name']) ?>" placeholder="Acme Technologies Ltd." required></div><div class="field"><label>Industry <span class="req">*</span></label><select name="industry" required><option value="">Select Industry</option><?php foreach (hs_select_options_with_saved(hs_industry_options(), $ep['industry']) as $indOpt): ?><option value="<?= e($indOpt) ?>" <?= ($ep['industry'] ?? '') === $indOpt ? 'selected' : '' ?>><?= e($indOpt) ?></option><?php endforeach; ?></select></div></div>
 <div class="row"><div class="field"><label>Location <span class="req">*</span></label><select name="location" required><option value="">Select Location</option><?php foreach (hs_select_options_with_saved(hs_location_options(), $ep['location']) as $locOpt): ?><option value="<?= e($locOpt) ?>" <?= ($ep['location'] ?? '') === $locOpt ? 'selected' : '' ?>><?= e($locOpt) ?></option><?php endforeach; ?></select></div><div class="field"><label>Website</label><input type="url" name="website" value="<?= e($ep['website']) ?>" placeholder="https://company.com"></div></div>

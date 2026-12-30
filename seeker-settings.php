@@ -38,7 +38,7 @@ require __DIR__ . '/includes/head.php';
 <div class="app">
 <div class="topbar"><a class="iconbtn" href="seeker-profile.php" aria-label="Back"><?= hs_ic('back') ?></a><h1>Notification settings</h1></div>
 <?php if ($flash): ?><div class="alert <?= e($flash['type']) ?> flash-banner"><span><?= e($flash['msg']) ?></span></div><?php endif; ?>
-<form method="post" action="seeker-settings.php">
+<form method="post" action="seeker-settings.php"><?= hs_csrf_field() ?>
   <div class="sec-t">In-app notifications</div>
   <div class="ecard setlist">
     <label class="setrow"><span class="st"><b>Show in-app notifications</b><small>Bell badge, notification list and home updates</small></span><span class="switch"><input type="checkbox" name="inapp" <?= !empty($pr['inapp']) ? 'checked' : '' ?>><i></i></span></label>

@@ -9,7 +9,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $full_name = trim((string)($_POST['full_name'] ?? ''));
     $email     = strtolower(trim((string)($_POST['email'] ?? '')));
     $cc        = trim((string)($_POST['country_code'] ?? '+91'));
-    $mobile    = trim((string)($_POST['mobile'] ?? ''));
+    $mobile    = preg_replace('/\D+/', '', trim((string)($_POST['mobile'] ?? '')));
     $company   = trim((string)($_POST['company_name'] ?? ''));
     $industry  = trim((string)($_POST['industry'] ?? ''));
     $location  = trim((string)($_POST['location'] ?? ''));
@@ -20,14 +20,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $salary    = trim((string)($_POST['salary'] ?? ''));
     $details   = trim((string)($_POST['job_details'] ?? ''));
 
-    if ($full_name === '') $errors['full_name'] = 'Full name is required.';
+    if ($full_name === '' || strlen($full_name)>120) $errors['full_name'] = 'Full name is required.';
     if ($e1 = hs_val_email($email)) $errors['email'] = $e1;
-    if ($e2 = hs_val_indian_mobile($mobile)) $errors['mobile'] = $e2;
+    if ($e2 = hs_val_phone($cc,$mobile)) $errors['mobile'] = $e2;
     if ($company === '') $errors['company_name'] = 'Company name is required.';
     if ($industry === '') $errors['industry'] = 'Industry is required.';
     if ($location === '') $errors['location'] = 'Location is required.';
 
+    if ($website!=='' && !hs_valid_web($website)) $errors['website']='Enter a valid HTTP or HTTPS website.';
     if (empty($errors)) {
+        $logo_path=$ep['logo'];
+        try{$logo=hs_upload('company_logo','logos',$uid);if($logo)$logo_path=$logo['path'];}
+        catch(RuntimeException $ex){hs_flash_set($ex->getMessage(),'err');hs_redirect('employer-edit-profile.php');}
         $pdo = hs_db();
         $pdo->beginTransaction();
         try {
@@ -38,11 +42,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'INSERT INTO employer_profiles (user_id, company_name, industry, location, website, logo, about, position_title, employment_type, salary, job_details)
                  VALUES (:uid, :cname, :ind, :loc, :web, :logo, :about, :pos, :etype, :sal, :jdet)
                  ON DUPLICATE KEY UPDATE company_name = VALUES(company_name), industry = VALUES(industry), location = VALUES(location),
-                 website = VALUES(website), about = VALUES(about), position_title = VALUES(position_title),
+                 website = VALUES(website), logo = VALUES(logo), about = VALUES(about), position_title = VALUES(position_title),
                  employment_type = VALUES(employment_type), salary = VALUES(salary), job_details = VALUES(job_details), updated_at = NOW()'
             )->execute([
                 ':uid' => $uid, ':cname' => $company, ':ind' => $industry, ':loc' => $location,
-                ':web' => $website ?: null, ':logo' => $ep['logo'] ?: 'assets/img/company.svg',
+                ':web' => $website ?: null, ':logo' => $logo_path,
                 ':about' => $about ?: null, ':pos' => $position ?: null, ':etype' => $emp_type,
                 ':sal' => $sal_db, ':jdet' => $details ?: null,
             ]);
@@ -57,6 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+$flash=hs_flash_get();
 $page_title  = 'Edit profile | HireSwipe';
 $extra_css   = ['assets/employer.css'];
 require __DIR__ . '/includes/head.php';
@@ -64,7 +69,9 @@ require __DIR__ . '/includes/head.php';
 <body class="emp" data-page="edit" data-role="employer">
 <div class="app">
 <div class="topbar"><a class="iconbtn" href="employer-profile.php" aria-label="Back"><?= hs_ic('back') ?></a><h1>Edit profile</h1></div>
-<form method="post" action="employer-edit-profile.php" class="form" novalidate>
+<?php if($flash):?><div class="alert <?= e($flash['type']) ?>"><?= e($flash['msg']) ?></div><?php endif;?>
+<?php foreach($errors as $error):?><div class="alert err"><?= e($error) ?></div><?php endforeach;?>
+<form method="post" action="employer-edit-profile.php" enctype="multipart/form-data" class="form" novalidate><?= hs_csrf_field() ?><div class="field"><label>Change company logo</label><input type="file" name="company_logo" accept="image/png,image/jpeg,image/webp"></div>
   <div class="sec-t">Contact person</div>
   <div class="ecard">
     <div class="field"><label>Full name <span class="req">*</span></label><input name="full_name" value="<?= e($_POST['full_name'] ?? $ep['full_name']) ?>" required><?php if (!empty($errors['full_name'])): ?><div class="ferr"><?= e($errors['full_name']) ?></div><?php endif; ?></div>

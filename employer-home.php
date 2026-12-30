@@ -9,6 +9,7 @@ $all_cands = hs_db_candidates_for_employer($uid);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $act = $_POST['swipe_action'] ?? '';
     $cid = (int)($_POST['cand_id'] ?? 0);
+    if (in_array($act,['accept','reject'],true) && !in_array($cid,array_column($all_cands,'id'),true)) { hs_flash_set('Invalid candidate.','err'); hs_redirect('employer-home.php'); }
     if ($act === 'accept' && $cid > 0) {
         $pdo->prepare(
             "INSERT INTO candidate_actions (employer_id, seeker_id, action) VALUES (:eid, :sid, 'accepted')
@@ -22,7 +23,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         )->execute([':eid' => $uid, ':sid' => $cid]);
         hs_redirect('employer-home.php');
     } elseif ($act === 'reset') {
-        $pdo->prepare('DELETE FROM candidate_actions WHERE employer_id = :eid')->execute([':eid' => $uid]);
+        $pdo->prepare("DELETE FROM candidate_actions WHERE employer_id = :eid AND action = 'rejected'")->execute([':eid' => $uid]);
         hs_redirect('employer-home.php');
     }
 }
@@ -79,11 +80,11 @@ require __DIR__ . '/includes/head.php';
     </tbody>
   </table>
 
-  <form method="post" action="employer-home.php" id="form-reject" class="hidden">
+  <form method="post" action="employer-home.php" id="form-reject" class="hidden"><?= hs_csrf_field() ?>
     <input type="hidden" name="swipe_action" value="reject">
     <input type="hidden" name="cand_id" value="<?= (int)$top_cand['id'] ?>">
   </form>
-  <form method="post" action="employer-home.php" id="form-accept" class="hidden">
+  <form method="post" action="employer-home.php" id="form-accept" class="hidden"><?= hs_csrf_field() ?>
     <input type="hidden" name="swipe_action" value="accept">
     <input type="hidden" name="cand_id" value="<?= (int)$top_cand['id'] ?>">
   </form>
@@ -97,7 +98,7 @@ require __DIR__ . '/includes/head.php';
     <div class="em-ic"><?= hs_ic('deck') ?></div>
     <h2>You're all caught up</h2>
     <p>You've reviewed every candidate for now.</p>
-    <form method="post" action="employer-home.php">
+    <form method="post" action="employer-home.php"><?= hs_csrf_field() ?>
       <input type="hidden" name="swipe_action" value="reset">
       <button type="submit" class="btn btn-primary" id="restart">Review again</button>
     </form>
